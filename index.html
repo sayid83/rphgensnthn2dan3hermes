@@ -1021,6 +1021,7 @@
             `;
 
             const validKeys = [HERMES_API_KEY];
+            let currentKeyIndex = 0;
             const cacheKey = getRPHCacheKey(formData, mode);
             let apiSuccess = false;
             let rphData;
