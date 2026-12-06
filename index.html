@@ -112,9 +112,6 @@
 
     <!-- API KEY CONFIGURATION SECTION -->
     <script>
-        // Hermes compatibility fix
-        var currentKeyIndex = 0;
-
         // =======================================================================
         // HERMES API CONFIGURATION
         // Webapp -> Hermes -> ServerasAI -> asAi/claude-haiku-5.5
@@ -1024,7 +1021,7 @@
             `;
 
             const validKeys = [HERMES_API_KEY];
-            let currentKeyIndex = 0;
+            let hermesKeyIndex = 0;
             const cacheKey = getRPHCacheKey(formData, mode);
             let apiSuccess = false;
             let rphData;
@@ -1043,7 +1040,7 @@
                     // 2) Round-robin: setiap permintaan baru bermula pada key
                     //    seterusnya. Jika 429/ralat berlaku, cuba semula key yang
                     //    sama dahulu sebelum berpindah ke key lain.
-                    const startIndex = currentKeyIndex % validKeys.length;
+                    const startIndex = hermesKeyIndex % validKeys.length;
 
                     for (let attemptKey = 0; attemptKey < validKeys.length && !apiSuccess; attemptKey++) {
                         const keyIndex = (startIndex + attemptKey) % validKeys.length;
@@ -1109,7 +1106,7 @@
                                     }
                                 }
                                 apiSuccess = true;
-                                currentKeyIndex = (keyIndex + 1) % validKeys.length;
+                                hermesKeyIndex = (keyIndex + 1) % validKeys.length;
                                 setCachedRPH(cacheKey, rphData);
                                 statusIndicator.innerHTML = '<i data-lucide="wifi" class="w-4 h-4 text-green-600"></i> Dijana oleh Hermes AI';
 
