@@ -1,0 +1,1320 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RPH Generator SAINS</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    
+    <style>
+        body { font-family: 'Inter', sans-serif; overflow-x: hidden; }
+        
+        /* --- TEKNIK CETAKAN: CSS FALLBACK (Jika Popup Disekat) --- */
+        @media print {
+            body * { visibility: hidden; }
+            body {
+                background: white !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                height: auto !important;
+                overflow: visible !important;
+            }
+            #result-section, 
+            #rph-content-text,
+            #rph-content-text * {
+                visibility: visible !important;
+            }
+            .print-container {
+                position: absolute !important;
+                left: 0 !important;
+                top: 0 !important;
+                width: 100% !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                box-shadow: none !important;
+                border: none !important;
+                background: white !important;
+            }
+            .no-print, header, .area, #input-section, #status-indicator, .flex.gap-2 {
+                display: none !important;
+            }
+        }
+
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background-color: #cbd5e1; border-radius: 4px; }
+
+        /* --- ANIMATED BACKGROUND BUBBLES --- */
+        .area {
+            background: #f8fafc; /* Slate-50 base */
+            width: 100%;
+            height: 100vh;
+            position: fixed;
+            top: 0;
+            left: 0;
+            z-index: 0; /* Behind everything */
+            pointer-events: none; /* Let clicks pass through */
+        }
+
+        .circles {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            margin: 0;
+            padding: 0;
+        }
+
+        .circles li {
+            position: absolute;
+            display: block;
+            list-style: none;
+            width: 20px;
+            height: 20px;
+            background: rgba(244, 63, 94, 0.15); /* Rose-500 with low opacity */
+            animation: animate 25s linear infinite;
+            bottom: -150px;
+            border-radius: 50%;
+        }
+
+        .circles li:nth-child(1) { left: 25%; width: 80px; height: 80px; animation-delay: 0s; }
+        .circles li:nth-child(2) { left: 10%; width: 20px; height: 20px; animation-delay: 2s; animation-duration: 12s; }
+        .circles li:nth-child(3) { left: 70%; width: 20px; height: 20px; animation-delay: 4s; }
+        .circles li:nth-child(4) { left: 40%; width: 60px; height: 60px; animation-delay: 0s; animation-duration: 18s; }
+        .circles li:nth-child(5) { left: 65%; width: 20px; height: 20px; animation-delay: 0s; }
+        .circles li:nth-child(6) { left: 75%; width: 110px; height: 110px; animation-delay: 3s; }
+        .circles li:nth-child(7) { left: 35%; width: 150px; height: 150px; animation-delay: 7s; }
+        .circles li:nth-child(8) { left: 50%; width: 25px; height: 25px; animation-delay: 15s; animation-duration: 45s; }
+        .circles li:nth-child(9) { left: 20%; width: 15px; height: 15px; animation-delay: 2s; animation-duration: 35s; }
+        .circles li:nth-child(10) { left: 85%; width: 150px; height: 150px; animation-delay: 0s; animation-duration: 11s; }
+
+        @keyframes animate {
+            0% { transform: translateY(0) rotate(0deg); opacity: 1; border-radius: 50%; }
+            100% { transform: translateY(-1000px) rotate(720deg); opacity: 0; border-radius: 50%; }
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 pb-20 relative">
+
+    <!-- BACKGROUND ANIMATION CONTAINER -->
+    <div class="area">
+        <ul class="circles">
+            <li></li><li></li><li></li><li></li><li></li>
+            <li></li><li></li><li></li><li></li><li></li>
+        </ul>
+    </div>
+
+    <!-- API KEY CONFIGURATION SECTION -->
+    <script>
+        // =======================================================================
+        // HERMES API CONFIGURATION
+        // Webapp -> Hermes -> ServerasAI -> asAi/claude-haiku-5.5
+        // Hermes mesti berjalan pada komputer yang sama dengan webapp.
+        // =======================================================================
+        const HERMES_API_URL = "http://127.0.0.1:8642/v1/chat/completions";
+        const HERMES_API_KEY = "rph-hermes-2026-webapp";
+        const HERMES_MODEL = "hermes-agent";
+
+        const CACHE_PREFIX = "rph_hermes_cache_v1:";
+        const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 hari
+        const MAX_RETRIES_PER_KEY = 1;
+
+        const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+        function getRPHCacheKey(formData, mode) {
+            return CACHE_PREFIX + btoa(unescape(encodeURIComponent(JSON.stringify({
+                mode,
+                tahun: document.getElementById('tahunSelect').value,
+                formData
+            }))));
+        }
+
+        function getCachedRPH(cacheKey) {
+            try {
+                const raw = localStorage.getItem(cacheKey);
+                if (!raw) return null;
+                const item = JSON.parse(raw);
+                if (!item.timestamp || Date.now() - item.timestamp > CACHE_TTL_MS) {
+                    localStorage.removeItem(cacheKey);
+                    return null;
+                }
+                return item.data;
+            } catch (e) {
+                console.warn('Cache RPH tidak dapat dibaca:', e);
+                return null;
+            }
+        }
+
+        function setCachedRPH(cacheKey, data) {
+            try {
+                localStorage.setItem(cacheKey, JSON.stringify({
+                    timestamp: Date.now(),
+                    data
+                }));
+            } catch (e) {
+                console.warn('Cache RPH tidak dapat disimpan:', e);
+            }
+        }
+        // =======================================================================
+    </script>
+
+    <!-- HEADER (MOBILE OPTIMIZED) -->
+    <header class="bg-gradient-to-br from-rose-600 via-pink-700 to-purple-800 text-white p-4 md:p-6 shadow-xl no-print sticky top-0 z-40 relative overflow-hidden border-b border-white/10">
+        <!-- Decorative Glow Effects in Header -->
+        <div class="absolute top-0 right-0 -mt-20 -mr-20 w-64 h-64 bg-white/10 rounded-full blur-3xl pointer-events-none"></div>
+        <div class="absolute bottom-0 left-0 -mb-20 -ml-20 w-64 h-64 bg-purple-500/20 rounded-full blur-3xl pointer-events-none"></div>
+
+        <div class="max-w-5xl mx-auto flex items-center justify-between relative z-50">
+            <div>
+                <h1 class="text-xl md:text-3xl font-extrabold flex items-center gap-3 md:gap-4 tracking-tight">
+                    <!-- Logo Container with Glass Effect and Robust Fallback -->
+                    <div class="relative p-1 bg-white/20 rounded-xl backdrop-blur-md shadow-inner border border-white/20 overflow-hidden w-10 h-10 md:w-14 md:h-14 flex items-center justify-center group flex-shrink-0">
+                        <i data-lucide="school" class="absolute w-6 h-6 md:w-8 md:h-8 text-white/50"></i>
+                        <img src="https://drive.google.com/thumbnail?id=1AK4sMXuz67g7G3ojr0RM0RJdxHS8Ms0p&sz=w200" 
+                             alt="Logo Sekolah" 
+                             class="relative z-10 w-full h-full object-contain drop-shadow-md group-hover:scale-110 transition-transform duration-300"
+                             referrerpolicy="no-referrer"
+                             onerror="this.style.display='none';"> 
+                    </div>
+                    <div class="flex flex-col leading-tight">
+                        <span>RPH <span class="hidden sm:inline">Generator</span> <span class="text-rose-200">SAINS</span></span>
+                    </div>
+                </h1>
+                <p class="text-rose-100 text-[10px] md:text-sm mt-1 md:mt-2 font-medium ml-1 flex items-center gap-2 opacity-90">
+                    <span class="relative flex h-2 w-2">
+                      <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75"></span>
+                      <span class="relative inline-flex rounded-full h-2 w-2 bg-green-500"></span>
+                    </span>
+                    <span class="hidden sm:inline">Penjana RPH Pintar (Versi Google Sites)</span>
+                    <span class="sm:hidden">Penjana RPH Pintar</span>
+                </p>
+            </div>
+            
+            <div class="flex items-center gap-4">
+                <button onclick="confirmReset()" class="group flex items-center gap-2 bg-white/10 hover:bg-white/20 border border-white/20 text-white px-3 md:px-4 py-2 md:py-2.5 rounded-lg md:rounded-xl transition-all duration-300 text-xs md:text-sm font-semibold backdrop-blur-md shadow-lg hover:shadow-rose-500/20 active:scale-95" title="Tetapkan Semula">
+                    <i data-lucide="refresh-cw" class="w-4 h-4 group-hover:rotate-180 transition-transform duration-500"></i>
+                    <span class="hidden sm:inline">Reset</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main class="max-w-5xl mx-auto p-4 md:p-8 relative z-10">
+        
+        <!-- INPUT SECTION (MOBILE OPTIMIZED) -->
+        <section id="input-section" class="bg-white/95 backdrop-blur-sm rounded-xl md:rounded-2xl shadow-lg border border-slate-200/60 p-4 md:p-8 mb-8 no-print relative overflow-hidden ring-1 ring-slate-900/5">
+            
+            <!-- HEADER SECTION (Title + Year/Mode Selectors) -->
+            <div class="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 mb-6 md:mb-8 pb-4 border-b border-slate-100">
+                <div class="flex items-center gap-2.5">
+                    <div class="p-1.5 bg-rose-100 rounded-lg text-rose-600">
+                        <i data-lucide="sparkles" class="w-5 h-5"></i>
+                    </div>
+                    <h2 class="text-base md:text-lg font-bold text-slate-800">Tetapan Pengajaran</h2>
+                </div>
+                
+                <div class="flex flex-wrap w-full md:w-auto gap-2">
+                    <!-- Year Selector -->
+                     <div class="relative group flex-1 md:flex-none">
+                        <select id="tahunSelect" onchange="handleTahunChange()" class="pl-4 pr-10 py-2.5 bg-white border border-rose-200 text-rose-900 rounded-lg md:rounded-xl text-xs md:text-sm focus:border-rose-500 focus:ring-2 focus:ring-rose-200 outline-none transition appearance-none cursor-pointer font-bold shadow-sm hover:bg-rose-50 w-full md:w-auto">
+                            <option value="tahun3" selected>SAINS THN 3</option>
+                            <option value="tahun2">SAINS THN 2</option>
+                        </select>
+                        <i data-lucide="book" class="absolute right-3 top-3 text-rose-500 w-4 h-4 pointer-events-none"></i>
+                    </div>
+
+                    <!-- Mode RPH Selector -->
+                    <div class="relative group flex-1 md:flex-none">
+                        <select id="modeRPH" class="pl-4 pr-10 py-2.5 bg-rose-50 border border-rose-200 text-rose-900 rounded-lg md:rounded-xl text-xs md:text-sm focus:border-rose-500 focus:ring-2 focus:ring-rose-200 outline-none transition appearance-none cursor-pointer font-bold shadow-sm hover:bg-rose-100 w-full md:w-auto">
+                            <option value="normal">Mode: Normal</option>
+                            <option value="terperinci">Mode: Terperinci</option>
+                        </select>
+                        <i data-lucide="layers" class="absolute right-3 top-3 text-rose-500 w-4 h-4 pointer-events-none group-hover:text-rose-600"></i>
+                    </div>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-6">
+                
+                <!-- Kelas & Masa -->
+                <div class="grid grid-cols-2 gap-4 md:col-span-2">
+                   <div>
+                    <label class="block text-xs font-bold text-slate-500 uppercase mb-1.5 tracking-wider">Kelas</label>
+                    <input type="text" id="kelas" placeholder="Cth: 3 Cemerlang" class="w-full p-3 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:border-rose-500 focus:ring-2 focus:ring-rose-100 outline-none transition" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold text-slate-500 uppercase mb-1.5 tracking-wider">Masa</label>
+                    <div class="relative">
+                      <select id="masa" class="w-full p-3 bg-slate-50 border border-slate-300 rounded-lg md:rounded-xl text-sm focus:border-rose-500 focus:ring-2 focus:ring-rose-100 outline-none transition appearance-none cursor-pointer">
+                        <option value="30 Minit">30 Minit</option>
+                        <option value="60 Minit" selected>60 Minit</option>
+                      </select>
+                      <i data-lucide="chevron-down" class="absolute right-3 top-3.5 text-slate-400 w-4 h-4 pointer-events-none"></i>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Tema -->
+                <div class="md:col-span-2">
+                  <label class="block text-xs font-bold text-rose-900 uppercase mb-1.5 tracking-wider">Tema</label>
+                  <div class="relative">
+                    <select id="tema" onchange="handleTemaChange()" class="w-full p-3 bg-white border border-slate-300 rounded-lg md:rounded-xl shadow-sm appearance-none focus:border-rose-500 focus:ring-2 focus:ring-rose-100 outline-none cursor-pointer">
+                      <option value="">-- Pilih Tema Pembelajaran --</option>
+                    </select>
+                    <i data-lucide="chevron-down" class="absolute right-3 top-3.5 text-slate-400 w-5 h-5 pointer-events-none"></i>
+                  </div>
+                </div>
+
+                <!-- Unit -->
+                <div class="md:col-span-2">
+                  <label class="block text-xs font-bold text-rose-900 uppercase mb-1.5 tracking-wider">Unit / Tajuk</label>
+                  <div class="relative">
+                    <select id="unit" onchange="handleUnitChange()" disabled class="w-full p-3 bg-white border border-slate-300 rounded-lg md:rounded-xl shadow-sm appearance-none focus:border-rose-500 focus:ring-2 focus:ring-rose-100 outline-none disabled:bg-slate-50 disabled:text-slate-400 cursor-pointer transition">
+                      <option value="">-- Pilih Unit --</option>
+                    </select>
+                    <i data-lucide="chevron-down" class="absolute right-3 top-3.5 text-slate-400 w-5 h-5 pointer-events-none"></i>
+                  </div>
+                </div>
+
+                <!-- Multi-Select SK (Dropdown with Checkboxes) -->
+                <div class="md:col-span-2 relative" id="sk-wrapper">
+                  <label class="block text-xs font-bold text-rose-900 uppercase mb-1.5 tracking-wider">Standard Kandungan (SK)</label>
+                  <div class="relative">
+                    <div id="sk-dropdown-btn" onclick="toggleSKDropdown()" class="w-full p-3 border border-slate-300 rounded-lg md:rounded-xl shadow-sm flex items-center justify-between transition bg-slate-50 text-slate-400 cursor-not-allowed">
+                        <span id="sk-dropdown-label" class="truncate text-sm">-- Pilih SK --</span>
+                        <i data-lucide="chevron-down" id="sk-dropdown-icon" class="w-5 h-5 text-slate-300 transition-transform"></i>
+                    </div>
+
+                    <div id="sk-dropdown-menu" class="hidden absolute z-20 w-full mt-1 bg-white border border-slate-200 rounded-lg shadow-xl max-h-60 overflow-y-auto custom-scrollbar">
+                        <div id="sk-dropdown-menu-items" class="p-2 space-y-1">
+                            <!-- Checkboxes will be injected here -->
+                        </div>
+                    </div>
+                  </div>
+                  
+                  <div id="sk-tags-container" class="mt-3 flex flex-wrap gap-2 min-h-[24px]">
+                      <p class="text-xs text-slate-400 italic mt-1 flex items-center gap-1">
+                          <i data-lucide="info" class="w-3 h-3"></i> Tiada SK dipilih.
+                      </p>
+                  </div>
+                </div>
+
+                <!-- Multi-Select SP (Dropdown with Checkboxes) -->
+                <div class="md:col-span-2 relative" id="sp-wrapper">
+                  <label class="block text-xs font-bold text-rose-900 uppercase mb-1.5 tracking-wider">Standard Pembelajaran (SP)</label>
+                  <div class="relative">
+                    <div id="sp-dropdown-btn" onclick="toggleSPDropdown()" class="w-full p-3 border border-slate-300 rounded-lg md:rounded-xl shadow-sm flex items-center justify-between transition bg-slate-50 text-slate-400 cursor-not-allowed">
+                        <span id="sp-dropdown-label" class="truncate text-sm">-- Tambah SP --</span>
+                        <i data-lucide="chevron-down" id="sp-dropdown-icon" class="w-5 h-5 text-slate-300 transition-transform"></i>
+                    </div>
+
+                    <div id="sp-dropdown-menu" class="hidden absolute z-20 w-full mt-1 bg-white border border-slate-200 rounded-lg shadow-xl max-h-60 overflow-y-auto custom-scrollbar">
+                        <div id="sp-dropdown-menu-items" class="p-2 space-y-1">
+                            <!-- Checkboxes will be injected here -->
+                        </div>
+                    </div>
+                  </div>
+                  
+                  <div id="sp-tags-container" class="mt-3 flex flex-wrap gap-2 min-h-[24px]">
+                      <p class="text-xs text-slate-400 italic mt-1 flex items-center gap-1">
+                          <i data-lucide="info" class="w-3 h-3"></i> Tiada SP dipilih.
+                      </p>
+                  </div>
+                </div>
+
+                 <div class="md:col-span-2">
+                  <label class="block text-xs font-bold text-slate-500 uppercase mb-1.5 tracking-wider">Nota Tambahan (Pilihan)</label>
+                  <input type="text" id="ciriTambahan" placeholder="Contoh: Fokus kepada murid pemulihan, Guna bahan maujud..." class="w-full p-3 bg-white border border-slate-300 rounded-lg md:rounded-xl shadow-sm focus:border-rose-500 focus:ring-2 focus:ring-rose-100 outline-none transition" />
+                </div>
+            </div>
+
+            <button id="generate-btn" onclick="generateRPH()" disabled class="mt-8 w-full py-3.5 md:py-4 px-6 rounded-lg md:rounded-xl font-bold text-white shadow-lg shadow-rose-200 transition-all transform hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] flex items-center justify-center gap-2 bg-slate-300 cursor-not-allowed">
+                <i data-lucide="brain-circuit" class="w-5 h-5"></i> Hasilkan RPH
+            </button>
+            
+            <div id="error-msg" class="hidden mt-4 p-4 bg-yellow-50 border border-yellow-200 text-yellow-800 rounded-lg md:rounded-xl flex items-center gap-3 text-sm animate-in fade-in slide-in-from-top-2">
+               <i data-lucide="wifi-off" class="w-5 h-5 flex-shrink-0"></i> <span id="error-text"></span>
+            </div>
+        </section>
+
+        <!-- OUTPUT SECTION (MOBILE OPTIMIZED) -->
+        <div id="result-section" class="hidden animate-in fade-in slide-in-from-bottom-8 duration-500 relative z-10">
+            
+            <!-- Toolbar -->
+            <div class="flex flex-wrap items-center justify-between gap-4 mb-4 no-print bg-white/90 backdrop-blur p-4 rounded-xl shadow-sm border border-slate-200">
+              <span class="text-xs md:text-sm font-semibold text-slate-600 px-2 flex items-center gap-2 w-full md:w-auto" id="status-indicator">
+                <!-- Status will be updated via JS -->
+              </span>
+              <div class="flex gap-2 w-full md:w-auto overflow-x-auto pb-1 md:pb-0">
+                <button onclick="handleCopy()" class="flex-1 flex items-center justify-center gap-1.5 px-3 md:px-4 py-2 bg-white text-slate-700 rounded-lg shadow-sm hover:bg-slate-50 text-xs md:text-sm font-medium transition border border-slate-300 hover:border-slate-400 whitespace-nowrap">
+                  <i data-lucide="copy" class="w-4 h-4"></i> Salin
+                </button>
+                <button onclick="handleDownload()" class="flex-1 flex items-center justify-center gap-1.5 px-3 md:px-4 py-2 bg-white text-slate-700 rounded-lg shadow-sm hover:bg-slate-50 text-xs md:text-sm font-medium transition border border-slate-300 hover:border-slate-400 whitespace-nowrap">
+                  <i data-lucide="download" class="w-4 h-4"></i> .txt
+                </button>
+                <button onclick="handlePrint()" class="flex-1 flex items-center justify-center gap-1.5 px-3 md:px-4 py-2 bg-rose-600 text-white rounded-lg shadow-md hover:bg-rose-700 text-xs md:text-sm font-medium transition shadow-rose-200 whitespace-nowrap">
+                  <i data-lucide="printer" class="w-4 h-4"></i> Cetak / PDF
+                </button>
+              </div>
+            </div>
+
+            <!-- A4 PAPER VIEW (ADAPTIVE SIZE) -->
+            <div id="rph-paper-view" class="bg-white mx-auto shadow-2xl print-container p-6 md:p-[20mm] min-h-[50vh] md:min-h-[297mm] max-w-full md:max-w-[210mm] border border-gray-100">
+              
+              <div id="rph-content-text" class="text-black font-sans leading-relaxed text-sm">
+                
+                <div class="border-b-2 border-black pb-4 mb-6 text-center">
+                  <h1 class="text-lg md:text-xl font-bold uppercase tracking-wider">Rancangan Pengajaran Harian</h1>
+                  <p class="font-semibold text-xs md:text-sm mt-1"><span id="out-title">SAINS TAHUN 3</span> (KSSR SEMAKAN)</p>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 md:gap-x-8 md:gap-y-2 mb-6 text-xs md:text-sm">
+                  <div><span class="font-bold inline-block w-24 md:w-32">Mata Pelajaran:</span> Sains</div>
+                  <div><span class="font-bold inline-block w-24 md:w-32">Kelas:</span> <span id="out-kelas"></span></div>
+                  <div><span class="font-bold inline-block w-24 md:w-32">Tarikh / Hari:</span> <span id="out-tarikh"></span></div>
+                  <div><span class="font-bold inline-block w-24 md:w-32">Masa:</span> <span id="out-masa"></span></div>
+                  <div class="sm:col-span-2"><span class="font-bold inline-block w-24 md:w-32">Mode:</span> <span id="out-mode-display" class="uppercase"></span></div>
+                </div>
+
+                <div class="space-y-3 mb-6 text-xs md:text-sm">
+                  <div class="flex flex-col sm:flex-row sm:gap-2"><span class="font-bold w-40 flex-shrink-0">Tema:</span><span id="out-tema"></span></div>
+                  <div class="flex flex-col sm:flex-row sm:gap-2"><span class="font-bold w-40 flex-shrink-0">Tajuk/Unit:</span><span id="out-unit"></span></div>
+                  <div class="flex flex-col sm:flex-row sm:gap-2 items-start">
+                    <span class="font-bold w-40 flex-shrink-0">Standard Kandungan:</span>
+                    <div id="out-sk" class="flex-1"></div>
+                  </div>
+                  <div class="flex flex-col sm:flex-row sm:gap-2 items-start">
+                    <span class="font-bold w-40 flex-shrink-0">Standard Pembelajaran:</span>
+                    <div id="out-sp" class="flex-1"></div>
+                  </div>
+                </div>
+
+                <hr class="border-black mb-4"/>
+
+                <div class="mb-6">
+                  <h3 class="font-bold underline mb-2 text-sm md:text-base">OBJEKTIF PEMBELAJARAN</h3>
+                  <p class="mb-2">Pada akhir pengajaran dan pembelajaran, murid akan dapat:</p>
+                  <ul id="out-objektif" class="list-decimal pl-5 space-y-2"></ul>
+                </div>
+
+                <div class="mb-6">
+                  <h3 class="font-bold underline mb-2 text-sm md:text-base">KRITERIA KEJAYAAN</h3>
+                  <p class="mb-2">Murid dikira berjaya apabila dapat:</p>
+                  <ul id="out-kriteria" class="list-disc pl-5 space-y-2"></ul>
+                </div>
+
+                <hr class="border-black mb-4"/>
+
+                <div class="mb-6">
+                  <h3 class="font-bold underline mb-3 text-sm md:text-base">AKTIVITI PEMBELAJARAN & PEMUDAHCARAAN (PdPc)</h3>
+                  
+                  <div class="mb-4">
+                    <span class="font-bold block mb-1 text-rose-800">Set Induksi (Permulaan - <span id="time-induksi">5</span> Minit):</span>
+                    <div id="out-induksi"></div>
+                  </div>
+
+                  <div class="mb-4">
+                    <span class="font-bold block mb-1 text-rose-800">Langkah 1 (Perkembangan Pengajaran - <span id="time-l1">15</span> Minit):</span>
+                    <div id="out-langkah1"></div>
+                  </div>
+
+                  <!-- Container for Standard Langkah 2 -->
+                  <div id="container-langkah2-normal" class="mb-4">
+                    <span class="font-bold block mb-1 text-rose-800">Langkah 2 (Aktiviti PAK21: <span id="out-pak21-name"></span> - <span id="time-l2-normal">20</span> Minit):</span>
+                    <div id="out-langkah2"></div>
+                  </div>
+
+                  <!-- Container for Differentiated Langkah 2 (Terperinci) -->
+                  <div id="container-langkah2-terbeza" class="mb-4 hidden">
+                    <span class="font-bold block mb-2 text-rose-800">Langkah 2 (Aktiviti Pengajaran Terbeza - <span id="time-l2-terbeza">20</span> Minit):</span>
+                    
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                        <div class="border border-slate-300 p-2 rounded bg-slate-50">
+                            <strong class="block text-rose-700 mb-1 border-b border-slate-300 pb-1">Pemulihan (Bimbingan)</strong>
+                            <div id="out-pemulihan"></div>
+                        </div>
+                        <div class="border border-slate-300 p-2 rounded bg-slate-50">
+                            <strong class="block text-rose-700 mb-1 border-b border-slate-300 pb-1">Pengukuhan (Latihan)</strong>
+                            <div id="out-pengukuhan"></div>
+                        </div>
+                        <div class="border border-slate-300 p-2 rounded bg-slate-50">
+                            <strong class="block text-rose-700 mb-1 border-b border-slate-300 pb-1">Pengayaan (KBAT)</strong>
+                            <div id="out-pengayaan"></div>
+                        </div>
+                    </div>
+                  </div>
+
+                  <div class="mb-4">
+                    <span class="font-bold block mb-1 text-rose-800">Langkah 3 (Penilaian & Pengukuhan - <span id="time-l3">15</span> Minit):</span>
+                    <div id="out-langkah3"></div>
+                  </div>
+
+                   <div class="mb-4">
+                    <span class="font-bold block mb-1 text-rose-800">Penutup (Plenari - <span id="time-penutup">5</span> Minit):</span>
+                    <div id="out-penutup"></div>
+                  </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 md:gap-6 text-xs border-t border-black pt-4 mb-4">
+                  <div>
+                    <span class="font-bold block mb-1 uppercase">Bahan Bantu Mengajar (BBM):</span>
+                    <p id="out-bbm"></p>
+                  </div>
+                  <div>
+                    <span class="font-bold block mb-1 uppercase">Elemen Merentas Kurikulum (EMK):</span>
+                    <p id="out-emk"></p>
+                  </div>
+                  <div>
+                     <span class="font-bold block mb-1 uppercase">Nilai Murni:</span>
+                     <p id="out-nilai"></p>
+                  </div>
+                  <div>
+                    <span class="font-bold block mb-1 uppercase">Pentaksiran Bilik Darjah (PBD):</span>
+                    <p>Pemerhatian, Lisan, Lembaran Kerja.</p>
+                  </div>
+                </div>
+
+                <div class="border border-black p-4 mt-6 break-inside-avoid">
+                  <h3 class="font-bold mb-4 md:mb-6 text-sm md:text-base">REFLEKSI / CATATAN IMPAK:</h3>
+                  <div class="space-y-3 md:space-y-4 text-xs md:text-sm">
+                    <p>___ / ___ murid mencapai objektif pembelajaran dan diberi latihan pengayaan.</p>
+                    <p>___ / ___ murid belum menguasai objektif pembelajaran dan diberi bimbingan pemulihan.</p>
+                    <p class="mt-4">Catatan Penangguhan (Jika ada): __________________________________________________</p>
+                  </div>
+                </div>
+
+              </div>
+            </div>
+            
+            <p class="text-center text-slate-400 text-xs md:text-sm mt-8 mb-4 no-print">© 2024 Penjana RPH Digital - Dikuasai oleh Gemini AI</p>
+        </div>
+    </main>
+
+    <div id="confirm-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+        <div class="bg-white rounded-2xl shadow-2xl p-6 max-w-sm w-full transform scale-100 transition-all">
+            <h3 class="text-lg font-bold text-slate-800 mb-2">Tetapkan Semula?</h3>
+            <p class="text-slate-600 mb-6 text-sm">Adakah anda pasti mahu memadam RPH semasa dan memulakan borang baharu?</p>
+            <div class="flex justify-end gap-3">
+              <button onclick="closeModal()" class="px-4 py-2.5 text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl font-medium transition text-sm">Batal</button>
+              <button onclick="resetForm()" class="px-4 py-2.5 text-white bg-rose-600 hover:bg-rose-700 rounded-xl font-medium transition text-sm flex items-center gap-2 shadow-lg shadow-rose-200">
+                <i data-lucide="refresh-cw" class="w-4 h-4"></i> Ya, Tetapkan Semula
+              </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- JAVASCRIPT LOGIC -->
+    <script>
+        // DATA TAHUN 3
+        const syllabusDataTahun3 = [
+          { theme: "INKUIRI DALAM SAINS", units: [{ code: "1.0", title: "KEMAHIRAN SAINTIFIK", sks: [{ code: "1.1", title: "Kemahiran Proses Sains", sps: [{ code: "1.1.1", title: "Memerhati" }, { code: "1.1.2", title: "Mengelas" }, { code: "1.1.3", title: "Mengukur dan menggunakan nombor" }, { code: "1.1.4", title: "Membuat inferens" }, { code: "1.1.5", title: "Meramal" }, { code: "1.1.6", title: "Berkomunikasi" }] }, { code: "1.2", title: "Kemahiran Manipulatif", sps: [{ code: "1.2.1", title: "Menggunakan dan mengendalikan peralatan dan bahan sains dengan betul" }, { code: "1.2.2", title: "Mengendalikan spesimen dengan betul dan cermat" }, { code: "1.2.3", title: "Melakar spesimen, peralatan dan bahan sains dengan betul" }, { code: "1.2.4", title: "Membersihkan peralatan sains dengan cara yang betul" }, { code: "1.2.5", title: "Menyimpan peralatan dan bahan sains dengan betul dan selamat" }] }] }, { code: "2.0", title: "PERATURAN BILIK SAINS", sks: [{ code: "2.1", title: "Peraturan Bilik Sains", sps: [{ code: "2.1.1", title: "Mematuhi peraturan bilik sains" }] }] }] },
+          { theme: "SAINS HAYAT", units: [{ code: "3.0", title: "MANUSIA", sks: [{ code: "3.1", title: "Gigi", sps: [{ code: "3.1.1", title: "Memerihalkan jenis gigi dan fungsinya" }, { code: "3.1.2", title: "Melabelkan struktur gigi" }, { code: "3.1.3", title: "Membanding dan membezakan set gigi susu dan set gigi kekal" }, { code: "3.1.4", title: "Menghubung kait penjagaan kesihatan gigi dengan struktur gigi" }, { code: "3.1.5", title: "Menjelaskan pemerhatian tentang gigi melalui lakaran, TMK, penulisan atau lisan secara kreatif" }] }, { code: "3.2", title: "Kelas Makanan", sps: [{ code: "3.2.1", title: "Memberi contoh makanan bagi setiap kelas makanan" }, { code: "3.2.2", title: "Mengitlak kepentingan makanan mengikut kelas makanan kepada tubuh badan" }, { code: "3.2.3", title: "Menjelas dengan contoh makanan seimbang berdasarkan piramid makanan" }, { code: "3.2.4", title: "Menaakul kesan pengambilan makanan yang tidak seimbang" }, { code: "3.2.5", title: "Menjelaskan pemerhatian tentang kelas makanan menerusi lakaran, TMK, penulisan atau lisan secara kreatif" }] }, { code: "3.3", title: "Pencernaan", sps: [{ code: "3.3.1", title: "Memerihalkan proses pencernaan" }, { code: "3.3.2", title: "Membuat urutan aliran makanan semasa pencernaan" }, { code: "3.3.3", title: "Merumus tentang makanan tercerna yang tidak diperlukan oleh badan" }, { code: "3.3.4", title: "Menjelaskan pemerhatian tentang pencernaan menerusi lakaran, TMK, penulisan atau lisan secara kreatif" }] }] }, { code: "4.0", title: "HAIWAN", sks: [{ code: "4.1", title: "Tabiat Pemakanan", sps: [{ code: "4.1.1", title: "Mengelas haiwan mengikut tabiat pemakanan" }, { code: "4.1.2", title: "Menjelaskan dengan contoh tabiat pemakanan haiwan herbivor, karnivor dan omnivor" }, { code: "4.1.3", title: "Membuat inferens tentang kumpulan haiwan berdasarkan tabiat pemakanan" }, { code: "4.1.4", title: "Membanding dan membezakan kegigian haiwan herbivor, karnivor, dan omnivor" }, { code: "4.1.5", title: "Menjelaskan pemerhatian tentang tabiat pemakanan haiwan melalui lakaran, TMK, penulisan atau lisan secara kreatif" }] }] }, { code: "5.0", title: "TUMBUHAN", sks: [{ code: "5.1", title: "Pembiakan Tumbuhan", sps: [{ code: "5.1.1", title: "Memberi contoh tumbuhan bagi setiap cara pembiakan" }, { code: "5.1.2", title: "Menaakul kepentingan pembiakan tumbuhan kepada hidupan" }, { code: "5.1.3", title: "Mengitlak satu tumbuhan boleh membiak melalui pelbagai cara dengan menjalankan projek" }, { code: "5.1.4", title: "Menjelaskan pemerhatian tentang pembiakan tumbuhan melalui lakaran, TMK, penulisan atau lisan secara kreatif" }] }] }] },
+          { theme: "SAINS FIZIKAL", units: [{ code: "6.0", title: "PENGUKURAN", sks: [{ code: "6.1", title: "Pengukuran luas dan isi padu", sps: [{ code: "6.1.1", title: "Menyatakan unit yang digunakan untuk mengukur luas dan isi padu" }, { code: "6.1.2", title: "Mengukur luas permukaan sekata menggunakan petak yang berukuran 1cm x 1cm" }, { code: "6.1.3", title: "Menyelesaikan masalah untuk menganggar luas permukaan yang tidak sekata" }, { code: "6.1.4", title: "Mengukur isi padu kotak lohong dengan menggunakan kubus yang berukuran 1cm x 1cm x 1cm" }, { code: "6.1.5", title: "Mengukur isi padu cecair menggunakan alat dan teknik yang betul" }, { code: "6.1.6", title: "Menyelesaikan masalah untuk menentukan isi padu pepejal tidak sekata melalui kaedah sesaran air" }, { code: "6.1.7", title: "Menjelaskan pemerhatian tentang pengukuran luas dan isi padu melalui lakaran, TMK, penulisan atau lisan secara kreatif" }] }] }, { code: "7.0", title: "KETUMPATAN", sks: [{ code: "7.1", title: "Objek atau bahan yang lebih tumpat atau kurang tumpat daripada air", sps: [{ code: "7.1.1", title: "Membuat inferens tentang objek atau bahan yang timbul dan objek atau bahan yang tenggelam dengan menjalankan aktiviti" }, { code: "7.1.2", title: "Menghubung kait objek atau bahan yang timbul dan objek atau bahan yang tenggelam dengan ketumpatan" }, { code: "7.1.3", title: "Menyelesaikan masalah bagi mengenal pasti kaedah untuk menjadikan air lebih tumpat" }, { code: "7.1.4", title: "Menjelaskan pemerhatian tentang objek atau bahan yang lebih tumpat dan kurang tumpat daripada air melalui lakaran, TMK, penulisan atau lisan secara kreatif" }] }] }] },
+          { theme: "SAINS BAHAN", units: [{ code: "8.0", title: "ASID DAN ALKALI", sks: [{ code: "8.1", title: "Asid dan alkali", sps: [{ code: "8.1.1", title: "Menguji bahan yang berasid, beralkali dan neutral dari segi perubahan warna kertas litmus dengan menjalankan penyiasatan" }, { code: "8.1.2", title: "Mengitlak bahan yang berasid, beralkali dan neutral dari aspek rasa dan sentuhan dengan menguji beberapa contoh bahan" }, { code: "8.1.3", title: "Meneroka bahan lain yang boleh menguji bahan berasid, beralkali dan neutral" }, { code: "8.1.4", title: "Menjelaskan pemerhatian tentang asid dan alkali melalui lakaran, TMK, penulisan atau lisan secara kreatif" }] }] }] },
+          { theme: "BUMI DAN ANGKASA", units: [{ code: "9.0", title: "SISTEM SURIA", sks: [{ code: "9.1", title: "Sistem Suria", sps: [{ code: "9.1.1", title: "Menyenaraikan ahli dalam Sistem Suria melalui pemerhatian menerusi pelbagai media" }, { code: "9.1.2", title: "Mengitlak suhu planet berdasarkan urutan dalam Sistem Suria" }, { code: "9.1.3", title: "Memerihalkan planet beredar mengelilingi Matahari mengikut orbit" }, { code: "9.1.4", title: "Menghubung kait kedudukan planet dari Matahari dengan masa planet beredar mengelilingi Matahari" }, { code: "9.1.5", title: "Menjelaskan pemerhatian tentang sistem suria melalui lakaran, TMK, penulisan atau lisan secara kreatif" }] }] }] },
+          { theme: "TEKNOLOGI DAN KEHIDUPAN LESTARI", units: [{ code: "10.0", title: "MESIN", sks: [{ code: "10.1", title: "Takal", sps: [{ code: "10.1.1", title: "Menyatakan maksud dan kegunaan takal" }, { code: "10.1.2", title: "Memerihalkan cara takal tetap berfungsi dengan menggunakan model" }, { code: "10.1.3", title: "Memberi contoh aplikasi takal dalam kehidupan" }, { code: "10.1.4", title: "Mereka cipta model takal yang berfungsi" }, { code: "10.1.5", title: "Menjelaskan pemerhatian tentang takal melalui lakaran, TMK, penulisan atau lisan secara kreatif" }] }] }] }
+        ];
+
+        // DATA TAHUN 2
+        const syllabusDataTahun2 = [
+          {
+            theme: "INKUIRI DALAM SAINS",
+            units: [
+              { code: "1.0", title: "KEMAHIRAN SAINTIFIK", sks: [
+                  { code: "1.1", title: "Kemahiran Proses Sains", sps: [{ code: "1.1.1", title: "Memerhati" }, { code: "1.1.2", title: "Mengelas" }, { code: "1.1.3", title: "Mengukur dan menggunakan nombor" }, { code: "1.1.4", title: "Berkomunikasi" }] },
+                  { code: "1.2", title: "Kemahiran Manipulatif", sps: [{ code: "1.2.1", title: "Menggunakan dan mengendalikan peralatan dan bahan sains dengan betul" }, { code: "1.2.2", title: "Mengendalikan spesimen dengan betul dan cermat" }, { code: "1.2.3", title: "Melakar spesimen, peralatan dan bahan sains dengan betul" }, { code: "1.2.4", title: "Membersihkan peralatan sains dengan cara yang betul" }, { code: "1.2.5", title: "Menyimpan peralatan dan bahan sains dengan betul dan selamat" }] }
+              ]},
+              { code: "2.0", title: "PERATURAN BILIK SAINS", sks: [
+                  { code: "2.1", title: "Peraturan Bilik Sains", sps: [{ code: "2.1.1", title: "Mematuhi peraturan bilik sains" }] }
+              ]}
+            ]
+          },
+          {
+            theme: "SAINS HAYAT",
+            units: [
+              { code: "3.0", title: "MANUSIA", sks: [
+                  { code: "3.1", title: "Pembiakan dan tumbesaran manusia", sps: [{ code: "3.1.1", title: "Menyatakan cara manusia membiak" }, { code: "3.1.2", title: "Memerihalkan perubahan yang berlaku pada diri sejak dilahirkan dari aspek saiz, tinggi dan berat" }, { code: "3.1.3", title: "Mengitlak tumbesaran adalah berbeza antara individu dengan menjalankan aktiviti" }, { code: "3.1.4", title: "Memerihalkan bahawa anak mewarisi ciri daripada ibu, bapa atau keturunan" }, { code: "3.1.5", title: "Memberi contoh ciri yang diwarisi oleh anak daripada ibu bapa atau keturunan seperti warna kulit, warna mata dan jenis rambut" }, { code: "3.1.6", title: "Menjelaskan pemerhatian tentang tumbesaran dan pewarisan melalui lakaran, TMK, penulisan atau lisan" }] }
+              ]},
+              { code: "4.0", title: "HAIWAN", sks: [
+                  { code: "4.1", title: "Pembiakan dan tumbesaran haiwan", sps: [{ code: "4.1.1", title: "Menyatakan cara haiwan membiak" }, { code: "4.1.2", title: "Mengelaskan haiwan berdasarkan cara pembiakan" }, { code: "4.1.3", title: "Menjelaskan dengan contoh haiwan bertelur banyak dan bertelur sedikit" }, { code: "4.1.4", title: "Menjelaskan dengan contoh haiwan melahirkan anak yang banyak dan anak yang sedikit" }, { code: "4.1.5", title: "Merekod perubahan tumbesaran haiwan dengan memerhati kitar hidup haiwan" }, { code: "4.1.6", title: "Menjelas dengan contoh anak haiwan yang menyerupai induknya dan yang tidak menyerupai induknya" }, { code: "4.1.7", title: "Menjelaskan pemerhatian tentang pembiakan dan tumbesaran haiwan melalui lakaran, TMK, penulisan atau lisan" }] }
+              ]},
+              { code: "5.0", title: "TUMBUHAN", sks: [
+                  { code: "5.1", title: "Tumbesaran Tumbuhan", sps: [{ code: "5.1.1", title: "Menyatakan kepentingan tumbuhan kepada manusia dan haiwan" }, { code: "5.1.2", title: "Menyatakan keperluan asas untuk biji benih bercambah" }, { code: "5.1.3", title: "Merekod perubahan tumbesaran tumbuhan bermula daripada percambahan biji benih dengan memerhati biji benih sebenar" }, { code: "5.1.4", title: "Menyusun mengikut urutan peringkat tumbesaran tumbuhan" }, { code: "5.1.5", title: "Membuat kesimpulan keperluan asas untuk tumbesaran tumbuhan dengan menjalankan penyiasatan" }, { code: "5.1.6", title: "Menjelaskan pemerhatian tentang proses hidup tumbuhan melalui lakaran, TMK, penulisan atau lisan" }] }
+              ]}
+            ]
+          },
+          {
+            theme: "SAINS FIZIKAL",
+            units: [
+              { code: "6.0", title: "TERANG DAN GELAP", sks: [
+                  { code: "6.1", title: "Terang dan gelap", sps: [{ code: "6.1.1", title: "Menyatakan sumber cahaya" }, { code: "6.1.2", title: "Membanding beza aktiviti yang dijalankan dalam keadaan terang dan gelap" }, { code: "6.1.3", title: "Menerangkan bagaimana bayang-bayang dihasilkan melalui aktiviti" }, { code: "6.1.4", title: "Membanding dan membezakan kejelasan bayang-bayang apabila cahaya dihalang oleh objek yang berlainan dengan menjalankan penyiasatan" }, { code: "6.1.5", title: "Mencipta permainan bayang-bayang" }, { code: "6.1.6", title: "Menjelaskan pemerhatian tentang terang dan gelap melalui lakaran, TMK, penulisan atau lisan" }] }
+              ]},
+              { code: "7.0", title: "ELEKTRIK", sks: [
+                  { code: "7.1", title: "Litar Elektrik", sps: [{ code: "7.1.1", title: "Mengenal pasti komponen dalam litar elektrik iaitu sel kering, mentol dan suis" }, { code: "7.1.2", title: "Menerangkan fungsi komponen dalam litar elektrik lengkap" }, { code: "7.1.3", title: "Membina litar elektrik lengkap dengan menggunakan sel kering, mentol, suis dan wayar penyambung" }, { code: "7.1.4", title: "Meramal sebab mentol tidak menyala dalam litar yang dibina" }, { code: "7.1.5", title: "Merekod nyalaan mentol dengan mengantikan suis dengan objek atau bahan dengan menjalankan penyiasatan" }, { code: "7.1.6", title: "Mengitlak objek yang boleh menyalakan mentol dalam litar adalah konduktor dan yang tidak menyalakan mentol adalah penebat" }, { code: "7.1.7", title: "Menjelaskan pemerhatian tentang litar elektrik melalui lakaran, TMK, penulisan atau lisan" }] }
+              ]},
+              { code: "8.0", title: "CAMPURAN", sks: [
+                  { code: "8.1", title: "Campuran", sps: [{ code: "8.1.1", title: "Memerihalkan kaedah untuk mengasingkan campuran pelbagai bahan atau objek" }, { code: "8.1.2", title: "Menaakul cara yang digunakan untuk mengasingkan campuran pelbagai bahan atau objek" }, { code: "8.1.3", title: "Mengenal pasti bahan yang boleh larut dan tidak boleh larut di dalam air dengan menjalankan penyiasatan" }, { code: "8.1.4", title: "Merumuskan cara bahan boleh dilarutkan dengan lebih cepat dengan menjalankan penyiasatan" }, { code: "8.1.5", title: "Menjelaskan pemerhatian tentang campuran melalui lakaran, TMK, penulisan atau lisan" }] }
+              ]}
+            ]
+          },
+          {
+            theme: "BUMI DAN ANGKASA",
+            units: [
+              { code: "9.0", title: "BUMI", sks: [
+                  { code: "9.1", title: "Air", sps: [{ code: "9.1.1", title: "Menyatakan sumber air semulajadi seperti hujan, sungai, tasik, laut dan mata air" }, { code: "9.1.2", title: "Menyatakan arah aliran air dengan menjalankan aktiviti" }, { code: "9.1.3", title: "Mengitlak arah aliran air secara semulajadi seperti aliran air sungai, air terjun melalui pemerhatian menerusi pelbagai media" }, { code: "9.1.4", title: "Membuat urutan kitar air semulajadi" }, { code: "9.1.5", title: "Menjelaskan pemerhatian tentang kitaran air melalui lakaran, TMK, penulisan atau lisan" }] },
+                  { code: "9.2", title: "Udara", sps: [{ code: "9.2.1", title: "Menyatakan udara berada di sekeliling kita" }, { code: "9.2.2", title: "Menyatakan udara terdiri daripada beberapa jenis gas seperti oksigen dan karbon dioksida" }, { code: "9.2.3", title: "Memerihalkan udara yang bergerak adalah angin" }, { code: "9.2.4", title: "Menjana idea kesan udara yang bergerak dalam kehidupan manusia" }, { code: "9.2.5", title: "Mencipta alat atau model dengan mengaplikasikan pengetahuan yang menunjukkan kegunaan udara yang bergerak" }, { code: "9.2.6", title: "Menjelaskan pemerhatian tentang udara melalui lakaran, TMK, penulisan atau lisan" }] }
+              ]}
+            ]
+          },
+          {
+            theme: "TEKNOLOGI DAN KEHIDUPAN LESTARI",
+            units: [
+              { code: "10.0", title: "TEKNOLOGI", sks: [
+                  { code: "10.1", title: "Set Binaan", sps: [{ code: "10.1.1", title: "Memilih binaan yang hendak dibina daripada set binaan" }, { code: "10.1.2", title: "Mengenal pasti komponen binaan berpandukan manual bergambar" }, { code: "10.1.3", title: "Memasang komponen binaan berpandukan manual bergambar" }, { code: "10.1.4", title: "Mencipta satu binaan baru yang tidak terdapat dalam manual bergambar" }, { code: "10.1.5", title: "Membuka hasil binaan mengikut urutan dan menyimpan komponen yang telah dibuka ke dalam bekas penyimpanan" }, { code: "10.1.6", title: "Menjelaskan pemerhatian tentang set binaan melalui lakaran, TMK, penulisan atau lisan" }] }
+              ]}
+            ]
+          }
+        ];
+
+        // LOGIC VARIABLES
+        let selectedSK = [];
+        let selectedSP = [];
+        let activeSyllabus = syllabusDataTahun3;
+        let isSKDropdownOpen = false;
+        let isSPDropdownOpen = false;
+
+        window.onload = function() {
+            lucide.createIcons();
+            populateTheme();
+            
+            // Handle clicking outside to close dropdowns
+            document.addEventListener('click', function(event) {
+                const skWrapper = document.getElementById('sk-wrapper');
+                const spWrapper = document.getElementById('sp-wrapper');
+                
+                if (skWrapper && !skWrapper.contains(event.target)) {
+                    document.getElementById('sk-dropdown-menu').classList.add('hidden');
+                    document.getElementById('sk-dropdown-icon').classList.remove('rotate-180');
+                    isSKDropdownOpen = false;
+                }
+                
+                if (spWrapper && !spWrapper.contains(event.target)) {
+                    document.getElementById('sp-dropdown-menu').classList.add('hidden');
+                    document.getElementById('sp-dropdown-icon').classList.remove('rotate-180');
+                    isSPDropdownOpen = false;
+                }
+            });
+        };
+
+        function handleTahunChange() {
+            const tahun = document.getElementById('tahunSelect').value;
+            if (tahun === 'tahun2') {
+                activeSyllabus = syllabusDataTahun2;
+                document.getElementById('out-title').innerText = "SAINS TAHUN 2";
+            } else {
+                activeSyllabus = syllabusDataTahun3;
+                document.getElementById('out-title').innerText = "SAINS TAHUN 3";
+            }
+            
+            document.getElementById('tema').innerHTML = '<option value="">-- Pilih Tema Pembelajaran --</option>';
+            document.getElementById('unit').innerHTML = '<option value="">-- Pilih Unit --</option>';
+            document.getElementById('unit').disabled = true;
+            
+            resetSKSP();
+            populateTheme();
+        }
+
+        function populateTheme() {
+            const temaSelect = document.getElementById('tema');
+            temaSelect.innerHTML = '<option value="">-- Pilih Tema Pembelajaran --</option>';
+            activeSyllabus.forEach(t => {
+                const opt = document.createElement('option');
+                opt.value = t.theme;
+                opt.textContent = t.theme;
+                temaSelect.appendChild(opt);
+            });
+        }
+
+        function handleTemaChange() {
+            const tema = document.getElementById('tema').value;
+            const unitSelect = document.getElementById('unit');
+            
+            unitSelect.innerHTML = '<option value="">-- Pilih Unit --</option>';
+            unitSelect.disabled = !tema;
+            
+            resetSKSP();
+
+            if (tema) {
+                const data = activeSyllabus.find(t => t.theme === tema);
+                data.units.forEach(u => {
+                    const opt = document.createElement('option');
+                    opt.value = u.code + " " + u.title;
+                    opt.textContent = u.code + " " + u.title;
+                    unitSelect.appendChild(opt);
+                });
+            }
+        }
+
+        function handleUnitChange() {
+            resetSKSP();
+            const unitVal = document.getElementById('unit').value;
+            
+            const skBtn = document.getElementById('sk-dropdown-btn');
+            if(unitVal) {
+                skBtn.classList.remove('bg-slate-50', 'text-slate-400', 'cursor-not-allowed');
+                skBtn.classList.add('bg-white', 'border-slate-300', 'cursor-pointer', 'hover:border-rose-400', 'text-slate-800');
+                document.getElementById('sk-dropdown-icon').classList.replace('text-slate-300', 'text-slate-500');
+                populateSKMenu();
+            } else {
+                skBtn.classList.add('bg-slate-50', 'text-slate-400', 'cursor-not-allowed');
+                skBtn.classList.remove('bg-white', 'border-slate-300', 'cursor-pointer', 'hover:border-rose-400', 'text-slate-800');
+                document.getElementById('sk-dropdown-icon').classList.replace('text-slate-500', 'text-slate-300');
+            }
+        }
+
+        // --- SK DROPDOWN LOGIC ---
+        function toggleSKDropdown() {
+            if(!document.getElementById('unit').value) return;
+            const menu = document.getElementById('sk-dropdown-menu');
+            const icon = document.getElementById('sk-dropdown-icon');
+            isSKDropdownOpen = !isSKDropdownOpen;
+            
+            if(isSKDropdownOpen) {
+                menu.classList.remove('hidden');
+                icon.classList.add('rotate-180');
+            } else {
+                menu.classList.add('hidden');
+                icon.classList.remove('rotate-180');
+            }
+        }
+
+        function populateSKMenu() {
+            const tema = document.getElementById('tema').value;
+            const unitVal = document.getElementById('unit').value;
+            const themeData = activeSyllabus.find(t => t.theme === tema);
+            const unitData = themeData.units.find(u => u.code + " " + u.title === unitVal);
+            
+            const menuItems = document.getElementById('sk-dropdown-menu-items');
+            menuItems.innerHTML = '';
+
+            unitData.sks.forEach(sk => {
+                const val = sk.code + " " + sk.title;
+                const isChecked = selectedSK.includes(val) ? 'checked' : '';
+                menuItems.innerHTML += `
+                    <label class="flex items-start gap-3 p-2.5 hover:bg-rose-50 rounded-md cursor-pointer transition border border-transparent hover:border-rose-100">
+                        <input type="checkbox" value="${val}" onchange="handleSKToggle(this)" ${isChecked} class="mt-0.5 w-4 h-4 text-rose-600 rounded border-slate-300 focus:ring-rose-500 cursor-pointer flex-shrink-0">
+                        <span class="text-sm text-slate-700 font-medium leading-tight">${val}</span>
+                    </label>
+                `;
+            });
+        }
+
+        function handleSKToggle(checkbox) {
+            if (checkbox.checked) {
+                if (!selectedSK.includes(checkbox.value)) selectedSK.push(checkbox.value);
+            } else {
+                selectedSK = selectedSK.filter(val => val !== checkbox.value);
+            }
+            updateDropdownLabels();
+            renderSKTags();
+            updateSPLogic();
+            updateButtonState();
+        }
+
+        function removeSKTag(val) {
+            selectedSK = selectedSK.filter(x => x !== val);
+            populateSKMenu(); // Refresh checkboxes
+            updateDropdownLabels();
+            renderSKTags();
+            updateSPLogic();
+            updateButtonState();
+        }
+
+        function renderSKTags() {
+            const container = document.getElementById('sk-tags-container');
+            if (selectedSK.length === 0) {
+                container.innerHTML = '<p class="text-xs text-slate-400 italic mt-1 flex items-center gap-1"><i data-lucide="info" class="w-3 h-3"></i> Tiada SK dipilih.</p>';
+            } else {
+                container.innerHTML = selectedSK.map(skItem => `
+                    <div class="flex items-center gap-2 bg-indigo-50 text-indigo-800 px-3 py-1 rounded-full text-sm font-medium border border-indigo-200 shadow-sm">
+                      <span>${skItem}</span>
+                      <button onclick="removeSKTag('${skItem}')" class="text-indigo-500 hover:text-indigo-700 transition bg-white rounded-full p-0.5 hover:bg-indigo-200"><i data-lucide="x" class="w-3 h-3"></i></button>
+                    </div>
+                `).join('');
+            }
+            lucide.createIcons();
+        }
+
+        // --- SP DROPDOWN LOGIC ---
+        function updateSPLogic() {
+            const spBtn = document.getElementById('sp-dropdown-btn');
+            if(selectedSK.length > 0) {
+                spBtn.classList.remove('bg-slate-50', 'text-slate-400', 'cursor-not-allowed');
+                spBtn.classList.add('bg-white', 'border-slate-300', 'cursor-pointer', 'hover:border-rose-400', 'text-slate-800');
+                document.getElementById('sp-dropdown-icon').classList.replace('text-slate-300', 'text-slate-500');
+                populateSPMenu();
+            } else {
+                spBtn.classList.add('bg-slate-50', 'text-slate-400', 'cursor-not-allowed');
+                spBtn.classList.remove('bg-white', 'border-slate-300', 'cursor-pointer', 'hover:border-rose-400', 'text-slate-800');
+                document.getElementById('sp-dropdown-icon').classList.replace('text-slate-500', 'text-slate-300');
+                
+                selectedSP = [];
+                document.getElementById('sp-dropdown-menu-items').innerHTML = '';
+                updateDropdownLabels();
+                renderSPTags();
+            }
+        }
+
+        function toggleSPDropdown() {
+            if(selectedSK.length === 0) return;
+            const menu = document.getElementById('sp-dropdown-menu');
+            const icon = document.getElementById('sp-dropdown-icon');
+            isSPDropdownOpen = !isSPDropdownOpen;
+            
+            if(isSPDropdownOpen) {
+                menu.classList.remove('hidden');
+                icon.classList.add('rotate-180');
+            } else {
+                menu.classList.add('hidden');
+                icon.classList.remove('rotate-180');
+            }
+        }
+
+        function populateSPMenu() {
+            const tema = document.getElementById('tema').value;
+            const unitVal = document.getElementById('unit').value;
+            const themeData = activeSyllabus.find(t => t.theme === tema);
+            const unitData = themeData.units.find(u => u.code + " " + u.title === unitVal);
+            
+            const menuItems = document.getElementById('sp-dropdown-menu-items');
+            menuItems.innerHTML = '';
+            
+            let validSPs = [];
+
+            selectedSK.forEach(skStr => {
+                const skData = unitData.sks.find(s => (s.code + " " + s.title) === skStr);
+                if (skData) {
+                    skData.sps.forEach(sp => {
+                        const val = sp.code + " " + sp.title;
+                        validSPs.push(val);
+                        const isChecked = selectedSP.includes(val) ? 'checked' : '';
+                        menuItems.innerHTML += `
+                            <label class="flex items-start gap-3 p-2.5 hover:bg-rose-50 rounded-md cursor-pointer transition border border-transparent hover:border-rose-100">
+                                <input type="checkbox" value="${val}" onchange="handleSPToggle(this)" ${isChecked} class="mt-0.5 w-4 h-4 text-rose-600 rounded border-slate-300 focus:ring-rose-500 cursor-pointer flex-shrink-0">
+                                <span class="text-sm text-slate-700 leading-tight">${val}</span>
+                            </label>
+                        `;
+                    });
+                }
+            });
+
+            // Clean up SP tags if their parent SK was removed
+            selectedSP = selectedSP.filter(sp => validSPs.includes(sp));
+            updateDropdownLabels();
+            renderSPTags();
+            updateButtonState();
+        }
+
+        function handleSPToggle(checkbox) {
+            if (checkbox.checked) {
+                if (!selectedSP.includes(checkbox.value)) selectedSP.push(checkbox.value);
+            } else {
+                selectedSP = selectedSP.filter(val => val !== checkbox.value);
+            }
+            updateDropdownLabels();
+            renderSPTags();
+            updateButtonState();
+        }
+
+        function removeSPTag(val) {
+            selectedSP = selectedSP.filter(x => x !== val);
+            populateSPMenu(); // Refresh checkboxes
+            updateDropdownLabels();
+            renderSPTags();
+            updateButtonState();
+        }
+
+        function renderSPTags() {
+            const container = document.getElementById('sp-tags-container');
+            if (selectedSP.length === 0) {
+                container.innerHTML = '<p class="text-xs text-slate-400 italic mt-1 flex items-center gap-1"><i data-lucide="info" class="w-3 h-3"></i> Tiada SP dipilih.</p>';
+            } else {
+                container.innerHTML = selectedSP.map(spItem => `
+                    <div class="flex items-center gap-2 bg-rose-50 text-rose-800 px-3 py-1 rounded-full text-sm font-medium border border-rose-200 shadow-sm">
+                      <span>${spItem}</span>
+                      <button onclick="removeSPTag('${spItem}')" class="text-rose-500 hover:text-rose-700 transition bg-white rounded-full p-0.5 hover:bg-rose-200"><i data-lucide="x" class="w-3 h-3"></i></button>
+                    </div>
+                `).join('');
+            }
+            lucide.createIcons();
+        }
+
+        // --- SHARED UI LOGIC ---
+        function updateDropdownLabels() {
+            document.getElementById('sk-dropdown-label').innerText = selectedSK.length > 0 ? `${selectedSK.length} SK dipilih` : '-- Pilih SK --';
+            document.getElementById('sp-dropdown-label').innerText = selectedSP.length > 0 ? `${selectedSP.length} SP dipilih` : '-- Tambah SP --';
+        }
+
+        function resetSKSP() {
+            selectedSK = [];
+            selectedSP = [];
+            updateDropdownLabels();
+            renderSKTags();
+            renderSPTags();
+            updateSPLogic();
+            updateButtonState();
+            
+            document.getElementById('sk-dropdown-menu-items').innerHTML = '';
+            document.getElementById('sp-dropdown-menu-items').innerHTML = '';
+        }
+
+        function updateButtonState() {
+            const btn = document.getElementById('generate-btn');
+            if (selectedSP.length > 0 && selectedSK.length > 0) {
+                btn.disabled = false;
+                btn.classList.remove('bg-slate-300', 'cursor-not-allowed');
+                btn.classList.add('bg-gradient-to-r', 'from-rose-600', 'to-purple-700', 'hover:from-rose-700', 'hover:to-purple-800', 'hover:shadow-xl');
+            } else {
+                btn.disabled = true;
+                btn.classList.add('bg-slate-300', 'cursor-not-allowed');
+                btn.classList.remove('bg-gradient-to-r', 'from-rose-600', 'to-purple-700', 'hover:from-rose-700', 'hover:to-purple-800', 'hover:shadow-xl');
+            }
+        }
+
+        // --- ENGINE: CONTEXTUAL AI LOGIC (Fallback jika Offline) ---
+        const getContextualDetails = (spLower) => {
+            const contextMap = [
+            { keywords: ["gigi"], topic: "Gigi", bbm: "Model gigi, carta struktur gigi, berus gigi", verb: "jenis dan fungsi gigi", activity: "memeriksa struktur gigi menggunakan model" },
+            { keywords: ["makanan", "sajian", "piramid"], topic: "Pemakanan", bbm: "Carta Piramid Makanan, replika makanan, pinggan sihat", verb: "kelas makanan", activity: "merancang menu sihat berdasarkan piramid makanan" },
+            { keywords: ["pencernaan", "urutan"], topic: "Pencernaan", bbm: "Carta sistem pencernaan, torso manusia", verb: "urutan pencernaan", activity: "melakonkan laluan makanan dalam sistem pencernaan" },
+            { keywords: ["haiwan", "karnivor", "herbivor", "omnivor"], topic: "Haiwan", bbm: "Gambar haiwan, kad imbasan, video habitat", verb: "tabiat pemakanan haiwan", activity: "mengelas haiwan mengikut tabiat pemakanan" },
+            { keywords: ["tumbuhan", "pembiakan"], topic: "Tumbuhan", bbm: "Spesimen tumbuhan sebenar, biji benih, pasu kecil", verb: "cara pembiakan tumbuhan", activity: "memerhati cara pembiakan pelbagai jenis tumbuhan" },
+            { keywords: ["tanah"], topic: "Jenis Tanah", bbm: "Sampel tanah (liat, pasir, kebun), corong turas, bikar", verb: "jenis tanah", activity: "menjalankan eksperimen pengaliran air melalui tanah" },
+            { keywords: ["magnet"], topic: "Magnet", bbm: "Set magnet pelbagai bentuk, klip kertas, paku", verb: "tindakan magnet", activity: "menguji kekuatan magnet ke atas pelbagai objek" },
+            { keywords: ["takal"], topic: "Takal", bbm: "Model takal, tali, beban (buku/botol air)", verb: "kegunaan takal", activity: "mengangkat beban menggunakan model takal" },
+            { keywords: ["asid", "alkali", "litmus"], topic: "Asid dan Alkali", bbm: "Kertas litmus (merah/biru), jus lemon, air sabun", verb: "sifat kimia bahan", activity: "menguji perubahan warna kertas litmus pada bahan berbeza" },
+            { keywords: ["timbul", "tenggelam", "ketumpatan"], topic: "Ketumpatan", bbm: "Besen air, gabus, batu, span, minyak", verb: "objek timbul atau tenggelam", activity: "menguji ketumpatan objek di dalam air" },
+            { keywords: ["sistem suria", "planet"], topic: "Sistem Suria", bbm: "Model sistem suria, bola polistirena, video orbit", verb: "urutan planet", activity: "menyusun model planet mengikut urutan dari Matahari" },
+            { keywords: ["ukur", "isipadu", "luas"], topic: "Pengukuran", bbm: "Silinder penyukat, bikar, kubus 1cm, kertas petak", verb: "bacaan ukuran", activity: "mengambil bacaan isipadu/luas dengan teknik yang betul" },
+            ];
+            return contextMap.find(item => item.keywords.some(k => spLower.includes(k))) || {
+            topic: "Topik Sains", bbm: "Buku teks, buku aktiviti, bahan maujud", verb: "fakta sains", activity: "menjalankan aktiviti penerokaan"
+            };
+        };
+
+        function generateFallback(spArray, mode) {
+            const spString = spArray.join(" ").toLowerCase();
+            const ctx = getContextualDetails(spString);
+
+            let data = { pak21: "Think-Pair-Share", emk: "Sains & Teknologi", nilai: "Bekerjasama", bbm: ctx.bbm };
+
+            if (spString.includes("mengelas") || spString.includes("membanding")) {
+                data.pak21 = "Peta I-Think (Peta Pokok)";
+                data.objektif = [`Mengelas sekurang-kurangnya 5 jenis ${ctx.topic} dengan betul.`, `Menyatakan perbezaan ciri yang dikaji.`];
+                data.kriteria = [`Murid melengkapkan peta pengelasan.`, `Murid menyebut perbezaan secara lisan.`];
+                data.induksi = [`Guru membawa kotak misteri berisi ${ctx.topic}.`, `Murid meneka kandungan kotak.`];
+                data.langkah1 = [`Guru menerangkan konsep pengelasan ${ctx.topic}.`, `Murid bersoal jawab dengan guru.`];
+                data.langkah2 = [`Murid mengasingkan bahan maujud ke dalam bekas berlabel.`, `Melengkapkan peta pengelasan.`];
+                data.langkah3 = [`Pembentangan hasil (Gallery Walk).`, `Rakan memberikan komen.`];
+                data.penutup = [`Rumusan konsep pengelasan.`, `Refleksi kendiri.`];
+            } else if (spString.includes("mengukur") || spString.includes("eksperimen") || spString.includes("menyiasat")) {
+                data.pak21 = "Stesen Pembelajaran";
+                data.objektif = [`Menjalankan penyiasatan ${ctx.verb} dengan betul.`, `Merekod pemerhatian dalam jadual.`];
+                data.kriteria = [`Murid mengendalikan radas tanpa ralat.`, `Murid melengkapkan jadual data.`];
+                data.induksi = [`Guru menunjukkan situasi berkaitan ${ctx.topic}.`, `Murid menjana idea.`];
+                data.langkah1 = [`Demonstrasi teknik radas ${ctx.bbm}.`, `Menegaskan langkah keselamatan.`];
+                data.langkah2 = [`Bergerak ke stesen secara berkumpulan.`, `Menjalankan eksperimen dan merekod data.`];
+                data.langkah3 = [`Membentangkan dapatan.`, `Guru membetulkan salah konsep.`];
+                data.penutup = [`Membersihkan peralatan.`, `Rumusan eksperimen.`];
+            } else {
+                data.objektif = [`Menyatakan maksud ${ctx.topic} dengan betul.`, `Menyenaraikan ciri ${ctx.topic}.`];
+                data.kriteria = [`Murid menyebut definisi.`, `Murid menulis ciri dalam nota.`];
+                data.induksi = [`Tayangan video pendek mengenai ${ctx.topic}.`, `Murid berkongsi pemerhatian awal.`];
+                data.langkah1 = [`Menerangkan fakta utama ${ctx.verb}.`, `Murid mencatat isi penting.`];
+                data.langkah2 = [`Berbincang dengan pasangan.`, `Berkongsi jawapan dengan kelas.`];
+                data.langkah3 = [`Kuiz ringkas (lisan).`, `Menyemak jawapan.`];
+                data.penutup = [`Nyanyian lagu topik.`, `Rumusan sesi.`];
+            }
+
+            if (mode === 'terperinci') {
+                data.objektif = [
+                    "Aras Rendah: Menyatakan fakta asas dengan bimbingan guru.",
+                    "Aras Sederhana: Menerangkan konsep dengan perkataan sendiri.",
+                    "Aras Tinggi: Mengaplikasi konsep dalam situasi baharu."
+                ];
+                data.langkah2 = [];
+                data.pemulihan = [`Murid melabel gambar rajah ${ctx.topic} dengan bimbingan guru.`];
+                data.pengukuhan = [`Murid membina peta minda tentang ${ctx.topic}.`];
+                data.pengayaan = [`Murid menyelesaikan masalah KBAT berkaitan ${ctx.topic}.`];
+            }
+
+            return data;
+        }
+
+        // --- GENERATE AI LOGIC ---
+        async function generateRPH() {
+            const btn = document.getElementById('generate-btn');
+            const errorDiv = document.getElementById('error-msg');
+            const resultSec = document.getElementById('result-section');
+            const statusIndicator = document.getElementById('status-indicator');
+            const mode = document.getElementById('modeRPH').value;
+            const tahunText = document.getElementById('tahunSelect').options[document.getElementById('tahunSelect').selectedIndex].text;
+            
+            btn.innerHTML = '<span class="animate-spin inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full mr-2"></span> Menjana...';
+            btn.disabled = true;
+            errorDiv.classList.add('hidden');
+
+            const formData = {
+                kelas: document.getElementById('kelas').value || "Sains",
+                tema: document.getElementById('tema').value,
+                unit: document.getElementById('unit').value,
+                sk: selectedSK.join(', '),
+                sp: selectedSP.join(', '),
+                extra: document.getElementById('ciriTambahan').value,
+                masa: document.getElementById('masa').value
+            };
+
+            let instructionText = "";
+            if (mode === 'terperinci') {
+                instructionText = `
+                MODE: TERPERINCI & PENGAJARAN TERBEZA (DIFFERENTIATED INSTRUCTION).
+                1. OBJEKTIF: Pecahkan kepada 3 aras (Rendah, Sederhana, Tinggi).
+                2. LANGKAH 2: Kosongkan array "langkah2". Wajib berikan 3 aktiviti berbeza untuk kumpulan Pemulihan, Pengukuhan, dan Pengayaan.
+                `;
+            } else {
+                instructionText = `
+                MODE: NORMAL (LENGKAP SKPMg2).
+                1. OBJEKTIF: 2 objektif umum yang boleh diukur.
+                2. LANGKAH 2: Satu aktiviti PAK21 utama untuk semua murid. Kosongkan array pemulihan, pengukuhan, pengayaan.
+                `;
+            }
+
+            const prompt = `
+                Anda adalah "Cikgu Sains Pakar". Bina RPH ${tahunText}.
+                Masa: ${formData.masa} | Tema: ${formData.tema} | Unit: ${formData.unit} | SK: ${formData.sk} | SP: ${formData.sp} | Nota: ${formData.extra || "Tiada"}
+                
+                ${instructionText}
+
+                OUTPUT JSON SAHAJA:
+                {
+                    "objektif": ["Obj 1", "Obj 2"],
+                    "kriteria": ["Krit 1", "Krit 2"],
+                    "induksi": ["Ayat 1", "Ayat 2"],
+                    "langkah1": ["Ayat 1", "Ayat 2"],
+                    "langkah2": ["Ayat 1", "Ayat 2"], 
+                    "pemulihan": ["Aktiviti Pemulihan (Jika Mode Terperinci)"],
+                    "pengukuhan": ["Aktiviti Pengukuhan (Jika Mode Terperinci)"],
+                    "pengayaan": ["Aktiviti Pengayaan (Jika Mode Terperinci)"],
+                    "langkah3": ["Ayat 1", "Ayat 2"],
+                    "penutup": ["Ayat 1"],
+                    "pak21": "Nama Strategi",
+                    "bbm": "Senarai BBM",
+                    "emk": "EMK",
+                    "nilai": "Nilai"
+                }
+            `;
+
+            const validKeys = [HERMES_API_KEY];
+            const cacheKey = getRPHCacheKey(formData, mode);
+            let apiSuccess = false;
+            let rphData;
+            let lastErrorMsg = "";
+            let usedCache = false;
+
+            try {
+                // 1) Guna cache dahulu supaya permintaan RPH yang sama tidak
+                //    memanggil Hermes berulang kali. Ini menjimatkan quota.
+                const cachedData = getCachedRPH(cacheKey);
+                if (cachedData) {
+                    rphData = cachedData;
+                    usedCache = true;
+                    statusIndicator.innerHTML = '<i data-lucide="database" class="w-4 h-4 text-blue-600"></i> RPH daripada cache';
+                } else if (validKeys.length > 0) {
+                    // 2) Round-robin: setiap permintaan baru bermula pada key
+                    //    seterusnya. Jika 429/ralat berlaku, cuba semula key yang
+                    //    sama dahulu sebelum berpindah ke key lain.
+                    const startIndex = currentKeyIndex % validKeys.length;
+
+                    for (let attemptKey = 0; attemptKey < validKeys.length && !apiSuccess; attemptKey++) {
+                        const keyIndex = (startIndex + attemptKey) % validKeys.length;
+                        const currentKey = validKeys[keyIndex];
+
+                        for (let retry = 0; retry <= MAX_RETRIES_PER_KEY && !apiSuccess; retry++) {
+                            try {
+                                const response = await fetch(HERMES_API_URL, {
+                                    method: 'POST',
+                                    headers: {
+                                        "Content-Type": "application/json",
+                                        "Authorization": `Bearer ${HERMES_API_KEY}`
+                                    },
+                                    body: JSON.stringify({
+                                        model: HERMES_MODEL,
+                                        messages: [
+                                            { role: "user", content: prompt }
+                                        ],
+                                        temperature: 0.4,
+                                        max_tokens: 2200
+                                    })
+                                });
+
+                                if (!response.ok) {
+                                    let errMessage = `HTTP ${response.status}`;
+                                    try {
+                                        const errData = await response.json();
+                                        errMessage = errData.error?.message || errMessage;
+                                    } catch (_) {}
+
+                                    const rateLimited = response.status === 429;
+                                    if (rateLimited && retry < MAX_RETRIES_PER_KEY) {
+                                        const delay = 1500 * Math.pow(2, retry);
+                                        statusIndicator.innerHTML = `<i data-lucide="clock-3" class="w-4 h-4 text-amber-600"></i> Had penggunaan tinggi — cuba semula dalam ${Math.ceil(delay / 1000)}s`;
+                                        lucide.createIcons();
+                                        await sleep(delay);
+                                    } else {
+                                        throw new Error(errMessage);
+                                    }
+                                    continue;
+                                }
+
+                                const json = await response.json();
+                                const rawText = json.choices?.[0]?.message?.content;
+                                if (!rawText) throw new Error("Respons Hermes kosong atau tidak sah.");
+
+                                // Hermes kadang-kadang membungkus JSON dengan ```json ... ```
+                                // atau menambah sedikit teks. Bersihkan sebelum parse.
+                                let cleanText = rawText.trim()
+                                    .replace(/^```(?:json)?\\s*/i, "")
+                                    .replace(/\\s*```$/i, "")
+                                    .trim();
+
+                                try {
+                                    rphData = JSON.parse(cleanText);
+                                } catch (parseErr) {
+                                    const start = cleanText.indexOf("{");
+                                    const end = cleanText.lastIndexOf("}");
+                                    if (start !== -1 && end > start) {
+                                        rphData = JSON.parse(cleanText.slice(start, end + 1));
+                                    } else {
+                                        throw new Error("Format JSON daripada Hermes tidak sah: " + parseErr.message);
+                                    }
+                                }
+                                apiSuccess = true;
+                                currentKeyIndex = (keyIndex + 1) % validKeys.length;
+                                setCachedRPH(cacheKey, rphData);
+                                statusIndicator.innerHTML = '<i data-lucide="wifi" class="w-4 h-4 text-green-600"></i> Dijana oleh Hermes AI';
+
+                            } catch (err) {
+                                lastErrorMsg = err.message;
+                                console.warn(`Key ${keyIndex + 1}, cubaan ${retry + 1}:`, err.message);
+
+                                // Untuk ralat selain 429, terus ke key seterusnya.
+                                if (retry < MAX_RETRIES_PER_KEY && /429|quota|rate.?limit|resource.?exhausted/i.test(err.message)) {
+                                    const delay = 1500 * Math.pow(2, retry);
+                                    statusIndicator.innerHTML = `<i data-lucide="clock-3" class="w-4 h-4 text-amber-600"></i> Menunggu ${Math.ceil(delay / 1000)}s sebelum cuba semula`;
+                                    lucide.createIcons();
+                                    await sleep(delay);
+                                } else {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    if (!apiSuccess) {
+                        throw new Error("Semua percubaan Hermes API gagal/limit. Ralat terakhir: " + lastErrorMsg);
+                    }
+                } else {
+                    await sleep(500);
+                    rphData = generateFallback(selectedSP, mode);
+                    statusIndicator.innerHTML = '<i data-lucide="wifi-off" class="w-4 h-4 text-orange-600"></i> Mod Luar Talian (Smart Fallback)';
+                    document.getElementById('error-text').innerText = "Hermes API tidak tersedia. Menggunakan Mod Pintar Luar Talian.";
+                    errorDiv.classList.remove('hidden');
+                }
+
+                rphData.mode = mode;
+                rphData.kelas = formData.kelas;
+                renderRPH(rphData);
+                resultSec.classList.remove('hidden');
+                setTimeout(() => resultSec.scrollIntoView({ behavior: 'smooth' }), 100);
+            } catch (err) {
+                console.error(err);
+                
+                document.getElementById('error-text').innerText =
+                    "Hermes API gagal: " + (err.message || "Ralat tidak diketahui.");
+                errorDiv.classList.remove('hidden');
+                statusIndicator.innerHTML =
+                    '<i data-lucide="wifi-off" class="w-4 h-4 text-red-600"></i> Ralat Hermes API';
+                
+                resultContent.innerHTML = "";
+                resultSec.classList.remove('hidden');
+                resultSec.classList.remove('hidden');
+                setTimeout(() => resultSec.scrollIntoView({ behavior: 'smooth' }), 100);
+            } finally {
+                btn.innerHTML = '<i data-lucide="brain-circuit" class="w-5 h-5 mr-2"></i> Hasilkan RPH';
+                btn.disabled = false;
+                lucide.createIcons();
+            }
+        }
+
+        // --- RENDER OUTPUT ---
+        function renderRPH(data) {
+            const d = new Date();
+            const days = ['Ahad', 'Isnin', 'Selasa', 'Rabu', 'Khamis', 'Jumaat', 'Sabtu'];
+            
+            const masaValue = document.getElementById('masa').value;
+            document.getElementById('out-kelas').innerText = data.kelas;
+            document.getElementById('out-masa').innerText = masaValue;
+            document.getElementById('out-tarikh').innerText = d.getDate() + '/' + (d.getMonth()+1) + '/' + d.getFullYear() + ' (' + days[d.getDay()] + ')';
+            
+            if (masaValue === "30 Minit") {
+                document.getElementById('time-induksi').innerText = "3";
+                document.getElementById('time-l1').innerText = "7";
+                document.getElementById('time-l2-normal').innerText = "10";
+                document.getElementById('time-l2-terbeza').innerText = "10";
+                document.getElementById('time-l3').innerText = "5";
+                document.getElementById('time-penutup').innerText = "5";
+            } else {
+                document.getElementById('time-induksi').innerText = "5";
+                document.getElementById('time-l1').innerText = "15";
+                document.getElementById('time-l2-normal').innerText = "20";
+                document.getElementById('time-l2-terbeza').innerText = "20";
+                document.getElementById('time-l3').innerText = "15";
+                document.getElementById('time-penutup').innerText = "5";
+            }
+            
+            document.getElementById('out-mode-display').innerText = data.mode === 'terperinci' ? "TERPERINCI (TERBEZA)" : "NORMAL (LENGKAP)";
+            
+            document.getElementById('out-tema').innerText = document.getElementById('tema').value;
+            document.getElementById('out-unit').innerText = document.getElementById('unit').value;
+            
+            document.getElementById('out-sk').innerHTML = selectedSK.map(s => `<div class="mb-1">${s}</div>`).join('');
+            document.getElementById('out-sp').innerHTML = selectedSP.map(s => `<div class="mb-1">${s}</div>`).join('');
+
+            renderList('out-objektif', data.objektif);
+            renderList('out-kriteria', data.kriteria);
+            renderActivity('out-induksi', data.induksi);
+            renderActivity('out-langkah1', data.langkah1);
+            renderActivity('out-langkah3', data.langkah3);
+            renderActivity('out-penutup', data.penutup);
+            
+            const containerNormal = document.getElementById('container-langkah2-normal');
+            const containerTerbeza = document.getElementById('container-langkah2-terbeza');
+
+            if (data.mode === 'terperinci' && (data.pemulihan || data.pengukuhan || data.pengayaan)) {
+                containerNormal.classList.add('hidden');
+                containerTerbeza.classList.remove('hidden');
+                renderActivity('out-pemulihan', data.pemulihan || ["Tiada data."]);
+                renderActivity('out-pengukuhan', data.pengukuhan || ["Tiada data."]);
+                renderActivity('out-pengayaan', data.pengayaan || ["Tiada data."]);
+            } else {
+                containerNormal.classList.remove('hidden');
+                containerTerbeza.classList.add('hidden');
+                renderActivity('out-langkah2', data.langkah2 || []);
+            }
+            
+            document.getElementById('out-pak21-name').innerText = data.pak21 || "Aktiviti";
+            document.getElementById('out-bbm').innerText = data.bbm;
+            document.getElementById('out-emk').innerText = data.emk;
+            document.getElementById('out-nilai').innerText = data.nilai;
+        }
+
+        function renderList(id, items) {
+            if(!items || items.length === 0) document.getElementById(id).innerHTML = "<li>Tiada maklumat</li>";
+            else document.getElementById(id).innerHTML = items.map(i => `<li>${i}</li>`).join('');
+        }
+
+        function renderActivity(id, content) {
+            const container = document.getElementById(id);
+            if (!content || content.length === 0) {
+                container.innerHTML = `<p class="text-justify pl-4 border-l-4 border-rose-100 italic text-slate-400">Tiada catatan.</p>`;
+                return;
+            }
+            if (Array.isArray(content)) container.innerHTML = `<ol class="list-decimal pl-5 space-y-1">${content.map(i => `<li>${i}</li>`).join('')}</ol>`;
+            else container.innerHTML = `<p class="text-justify pl-4 border-l-4 border-rose-100">${content}</p>`;
+        }
+
+        // --- BUTTON HANDLERS ---
+        function confirmReset() { document.getElementById('confirm-modal').classList.remove('hidden'); }
+        function closeModal() { document.getElementById('confirm-modal').classList.add('hidden'); }
+        function resetForm() {
+            document.getElementById('tema').value = ""; handleTemaChange();
+            document.getElementById('masa').value = "60 Minit";
+            document.getElementById('kelas').value = "";
+            document.getElementById('result-section').classList.add('hidden'); 
+            closeModal();
+        }
+        
+        function handleCopy() { 
+             const element = document.getElementById('rph-paper-view');
+             const textArea = document.createElement("textarea");
+             textArea.value = element.innerText;
+             textArea.style.position = "fixed"; 
+             document.body.appendChild(textArea);
+             textArea.focus();
+             textArea.select();
+             
+             try {
+                const successful = document.execCommand('copy');
+                if(successful) alert("Teks RPH berjaya disalin!");
+                else throw new Error("Copy failed");
+             } catch (err) {
+                console.error('Copy failed', err);
+                alert("Gagal menyalin secara automatik. Sila salin secara manual.");
+             }
+             document.body.removeChild(textArea);
+        }
+
+        function handleDownload() {
+            const text = document.getElementById('rph-paper-view').innerText;
+            const blob = new Blob([text], {type: 'text/plain'});
+            const anchor = document.createElement('a');
+            anchor.href = URL.createObjectURL(blob);
+            anchor.download = 'RPH-Sains.txt';
+            anchor.click();
+        }
+
+        function handlePrint() {
+            const content = document.getElementById('rph-content-text').innerHTML;
+            const printWindow = window.open('', '_blank');
+            
+            if (printWindow) {
+                printWindow.document.write(`
+                    <html>
+                    <head>
+                        <title>Cetak RPH</title>
+                        <script src="https://cdn.tailwindcss.com"><\/script>
+                        <style>
+                            @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap');
+                            body { font-family: 'Inter', sans-serif; padding: 40px; }
+                            @media print {
+                                body { -webkit-print-color-adjust: exact; }
+                            }
+                        </style>
+                    </head>
+                    <body>
+                        ${content}
+                        <script>
+                            setTimeout(() => {
+                                window.print();
+                                window.close();
+                            }, 500);
+                        <\/script>
+                    </body>
+                    </html>
+                `);
+                printWindow.document.close();
+            } else {
+                alert("Sila benarkan 'Pop-ups' untuk laman web ini bagi cetakan yang lebih kemas. Mencuba cetakan biasa...");
+                window.focus();
+                window.print();
+            }
+        }
+    </script>
+</body>
+</html>
